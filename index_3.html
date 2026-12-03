@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>G0660 Crucible Autoclave</title>
+<style>
+:root{--bg:#eceff3;--ink:#1c2230;--acc:#d9531e;--bad:#c23b3b;--ok:#1f8a5b;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15171c;--ink:#eef0f6;--acc:#ff8a4c;--bad:#ff7b7b;--ok:#5fd9a0;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#15171c;--ink:#eef0f6;--acc:#ff8a4c;--bad:#ff7b7b;--ok:#5fd9a0;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Trebuchet MS","Segoe UI",sans-serif;display:flex;justify-content:center}
+#app{width:100%;max-width:420px;padding:10px 12px 16px;position:relative}
+#top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+h1{font-size:19px;margin:2px 0}
+#sub{font-size:13px;opacity:.8;margin:0 0 6px}
+#hud{display:flex;justify-content:space-between;font-size:15px;margin-bottom:6px}
+canvas{width:100%;display:block;border-radius:8px;border:2px solid var(--ink);touch-action:manipulation}
+#msg{min-height:40px;margin:8px 0;font-size:14px;line-height:1.35}
+button{font:inherit;font-size:15px;padding:8px 14px;border-radius:10px;border:2px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:active{background:var(--acc);color:var(--bg)}
+#rs{width:100%;padding:12px;font-size:17px}
+#ov{position:absolute;inset:0;background:color-mix(in srgb,var(--bg) 94%,transparent);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:22px;gap:12px;z-index:5}
+#ov[hidden]{display:none}#oh{margin:0;font-size:24px;text-align:center}#op{margin:0;font-size:14.5px;line-height:1.5;white-space:pre-line;text-align:left}#ob{padding:12px 30px;font-size:17px;background:var(--ink);color:var(--bg)}
+</style></head><body>
+<div id="app">
+<div id="top"><h1>G0660 Crucible Autoclave</h1><button id="help" aria-label="How to play">?</button></div>
+<p id="sub"></p>
+<div id="hud"><span id="h1"></span><span id="h2"></span></div>
+<canvas id="c" aria-label="Foundry autoclave bays with conveyor belts"></canvas>
+<div id="msg" aria-live="polite"></div>
+<button id="rs">↻ Restart level (R)</button>
+<div id="ov"><h2 id="oh"></h2><p id="op"></p><button id="ob"></button></div>
+</div>
+<script>
+const $=id=>document.getElementById(id),cv=$("c"),x=cv.getContext("2d");
+cv.width=720;cv.height=960;x.scale(2,2);
+const HELP="Goal: sterilize sealed trays on the conveyor and ship them out of the right side.\n1. Tap a bay (or press 1-3, and 4-6 on lane 2) to cycle its steam valve. Pressure jumps up, then slowly leaks away.\n2. A tray sterilizes only while it sits in a bay whose pressure is inside the green band. Above the band nothing happens; at the top the valve bursts.\n3. Every 3rd valve activation reverses the conveyors next to the valve. Watch the three dots.\n4. Low pressure lets the molten slag cool into crust. A full crust bar cracks a tray and costs integrity.\n5. Shipping an unsterilized tray costs integrity too. Lose all 3 hearts and the shift fails.";
+const LV=[
+{n:"Calm section",lanes:1,spd:28,spawn:5.5,target:6,lo:35,hi:70,tap:22,dec:8,cr:6,st:2.5,intro:"Guided starter stage: one lane with three bays.\nKeep each bay’s pressure in the green band while a tray is inside, and ship 6 sterilized trays.\nRemember: every 3rd valve tap reverses the belts next to it."},
+{n:"Split lanes",lanes:2,spd:36,spawn:3.5,target:8,lo:42,hi:64,tap:20,dec:12,cr:9,st:3,intro:"Two lanes, narrower green bands, faster belts and quicker slag cooling.\nThe activation count is shared by both lanes. Ship 8 sterilized trays."}];
+const BX=15,BW=110,LEN=330;
+let lv=0,D=LV[0],P=[],C=[],dir=[],fT=[],spin=[],trays=[],parts=[],act=0,hearts=3,shipped=0,t=0,spT=0,spL=0,state="idle",fl=0,last=0,au=null;
+const LY=l=>D.lanes===1?250:[165,325][l],seg=v=>Math.max(0,Math.min(2,Math.floor(v/BW)));
+const msg=m=>$("msg").textContent=m;
+function beep(f,d,ty,g){try{au=au||new(window.AudioContext||window.webkitAudioContext)();const o=au.createOscillator(),k=au.createGain();o.type=ty||"triangle";o.frequency.value=f;k.gain.setValueAtTime(g||.12,au.currentTime);k.gain.exponentialRampToValueAtTime(.001,au.currentTime+d);o.connect(k);k.connect(au.destination);o.start();o.stop(au.currentTime+d)}catch(e){}}
+function ov(h,p,b,f){state="pause";$("oh").textContent=h;$("op").textContent=p;$("ob").textContent=b;$("ob").onclick=()=>{$("ov").hidden=true;f()};$("ov").hidden=false}
+function ui(){$("h1").textContent="Shipped "+shipped+"/"+D.target;$("h2").textContent="Integrity "+"❤️".repeat(Math.max(0,hearts))+"🖤".repeat(3-Math.max(0,hearts))}
+function load(i){lv=i;D=LV[i];const n=D.lanes,m=()=>Array.from({length:n},()=>[0,0,0]);P=Array.from({length:n},()=>[50,50,50]);C=m();fT=m();spin=m();dir=Array.from({length:n},()=>[1,1,1]);trays=[];parts=[];act=0;hearts=3;shipped=0;t=0;spT=1;spL=0;fl=0;$("sub").textContent="Stage "+(i+1)+" of "+LV.length+": "+D.n;ui();msg("Tap a bay to cycle its steam valve.");ov("Stage "+(i+1)+": "+D.n,D.intro,"Start",()=>{state="play"})}
+function hurt(m){if(state!=="play")return;hearts--;fl=.5;msg(m);beep(120,.4,"sawtooth",.15);ui();if(hearts<=0)ov("Shift failed","The foundry lost integrity. "+m,"Try again",()=>load(lv))}
+function actv(l,b){if(state!=="play"||l>=D.lanes)return;P[l][b]+=D.tap;spin[l][b]=1;act++;beep(300+b*60,.15);for(let k=0;k<6;k++)parts.push({x:BX+b*BW+BW/2+(Math.random()-.5)*30,y:LY(l)-60,v:20+Math.random()*25,life:1});
+if(P[l][b]>=100){P[l][b]=45;hurt("Valve burst! Pressure went too high.");return}
+if(act%3===0){[b-1,b+1].forEach(s=>{if(s>=0&&s<3){dir[l][s]*=-1;fT[l][s]=.7}});beep(180,.35,"square",.1);msg("Third activation: the neighbouring belts reversed!")}else msg("Valve cycled. "+(3-act%3)+" more until the belts reverse.")}
+function win(){const last=lv===LV.length-1;ov("Stage cleared ✦","★".repeat(hearts)+"☆".repeat(3-hearts)+"  "+shipped+" trays sterilized and shipped."+(last?"\nBoth stages complete. The foundry runs clean!":""),last?"Play again":"Next stage",()=>load(last?0:lv+1))}
+cv.addEventListener("pointerdown",e=>{if(state!=="play")return;const r=cv.getBoundingClientRect(),px=(e.clientX-r.left)*360/r.width,py=(e.clientY-r.top)*480/r.height;for(let l=0;l<D.lanes;l++)if(Math.abs(py-LY(l))<78&&px>=BX&&px<BX+LEN)actv(l,Math.floor((px-BX)/BW))});
+addEventListener("keydown",e=>{if(e.key==="r"||e.key==="R")load(lv);else if(/^[1-6]$/.test(e.key))actv(e.key>3?1:0,(e.key-1)%3)});
+$("rs").onclick=()=>load(lv);$("help").onclick=()=>{if(state==="play")ov("How to play",HELP,"Back to game",()=>{state="play"})};
+function step(dt){t+=dt;spT-=dt;
+if(spT<=0){const l=spL%D.lanes;if(!trays.some(q=>q.l===l&&q.x<30)){trays.push({l,x:2,prog:0});spL++;spT=D.spawn}else spT=.4}
+for(let l=0;l<D.lanes;l++)for(let b=0;b<3;b++){P[l][b]=Math.max(0,P[l][b]-D.dec*dt);spin[l][b]=Math.max(0,spin[l][b]-dt*1.5);fT[l][b]=Math.max(0,fT[l][b]-dt);
+if(P[l][b]<D.lo)C[l][b]+=D.cr*dt;else C[l][b]=Math.max(0,C[l][b]-12*dt);if(C[l][b]>=100){C[l][b]=30;hurt("Slag crust cracked a tray!");if(state!=="play")return}}
+for(const q of trays.slice()){const d=dir[q.l],sg=seg(q.x);let nx=q.x+d[sg]*D.spd*dt;const ns=seg(nx);if(nx<LEN&&ns!==sg&&d[ns]!==d[sg])nx=d[sg]>0?(sg+1)*BW-.5:sg*BW+.5;q.x=Math.max(0,nx);
+const s2=seg(q.x);if(q.prog<1&&P[q.l][s2]>=D.lo&&P[q.l][s2]<D.hi)q.prog=Math.min(1,q.prog+dt/D.st);
+if(q.x>=LEN){trays.splice(trays.indexOf(q),1);if(q.prog>=1){shipped++;beep(880,.25);msg("Sterilized tray shipped!");ui();if(shipped>=D.target){win();return}}else{hurt("An unsterilized tray was shipped!");if(state!=="play")return}}}
+parts.forEach(p=>{p.y-=p.v*dt;p.life-=dt});parts=parts.filter(p=>p.life>0)}
+function tick(ts){const dt=Math.min(.05,(ts-last)/1000||0);last=ts;if(state==="play")step(dt);fl=Math.max(0,fl-dt);draw();requestAnimationFrame(tick)}
+function rr(a,b,w,h,r){x.beginPath();x.moveTo(a+r,b);x.arcTo(a+w,b,a+w,b+h,r);x.arcTo(a+w,b+h,a,b+h,r);x.arcTo(a,b+h,a,b,r);x.arcTo(a,b,a+w,b,r);x.closePath()}
+function draw(){x.fillStyle="#1a1d24";x.fillRect(0,0,360,480);x.fillStyle="#21252f";for(let r=0;r<12;r++)for(let c=0;c<9;c++)if((r+c)%2===0)x.fillRect(c*40,r*40,40,40);
+x.textAlign="center";x.fillStyle="#cfd6e4";x.font="12px 'Trebuchet MS',sans-serif";x.fillText("Every 3rd valve cycle reverses the next belts",180,40);
+for(let k=0;k<3;k++){x.fillStyle=k<act%3?"#ff8a4c":"#3a3f4a";x.beginPath();x.arc(150+k*30,62,8,0,7);x.fill()}
+for(let l=0;l<D.lanes;l++){const ly=LY(l);
+for(let b=0;b<3;b++){const x0=BX+b*BW,p=P[l][b],ok=p>=D.lo&&p<D.hi;
+rr(x0+4,ly-72,BW-8,118,12);x.fillStyle="#3b4150";x.fill();x.strokeStyle=ok?"#5fd9a0":"#8a92a6";x.lineWidth=ok?3:1.5;x.stroke();
+x.fillStyle="#cfd6e4";x.font="bold 12px sans-serif";x.textAlign="left";x.fillText("Bay "+(l*3+b+1),x0+12,ly-54);
+x.save();x.translate(x0+BW-24,ly-58);x.rotate(spin[l][b]*6);x.strokeStyle="#ffb36b";x.lineWidth=2.5;x.beginPath();x.arc(0,0,9,0,7);x.moveTo(-9,0);x.lineTo(9,0);x.moveTo(0,-9);x.lineTo(0,9);x.stroke();x.restore();
+const bw=BW-28;x.fillStyle="#15171c";x.fillRect(x0+14,ly-34,bw,14);x.fillStyle="rgba(95,217,160,.35)";x.fillRect(x0+14+bw*D.lo/100,ly-34,bw*(D.hi-D.lo)/100,14);
+x.fillStyle=p>=85?"#ff5a5a":ok?"#5fd9a0":"#5aa9ff";x.fillRect(x0+14,ly-31,bw*Math.min(1,p/100),8);x.fillStyle="#fff";x.fillRect(x0+14+bw*Math.min(1,p/100)-1,ly-36,2,18);
+x.fillStyle="#9aa3b5";x.font="10px sans-serif";x.fillText("Pressure",x0+14,ly-39+0);x.fillText("Slag crust",x0+14,ly-8);x.fillStyle="#15171c";x.fillRect(x0+14,ly-4,bw,7);x.fillStyle=C[l][b]>70?"#ff5a5a":"#9aa3b5";x.fillRect(x0+14,ly-4,bw*Math.min(1,C[l][b]/100),7);
+const sg=x.createLinearGradient(0,ly+66,0,ly+84);sg.addColorStop(0,"#ff7a1a");sg.addColorStop(1,"#a8260c");x.fillStyle=sg;x.fillRect(x0,ly+66,BW,18);x.fillStyle="#ffd27a";x.globalAlpha=.6;for(let k=0;k<5;k++)x.fillRect(x0+k*22+Math.sin(t*2+k)*5,ly+70+(k%2)*6,10,2);x.globalAlpha=Math.min(.9,C[l][b]/100);x.fillStyle="#6b6f7a";x.fillRect(x0,ly+66,BW,18);x.globalAlpha=1;
+const dr=dir[l][b];x.fillStyle=fT[l][b]>0?"#ff6b3d":"#2c313c";x.fillRect(x0,ly+46,BW,18);x.fillStyle="#ffcc66";x.font="bold 16px sans-serif";x.textAlign="center";const off=((t*30*dr)%18+18)%18;for(let k=0;k<7;k++){const px=x0+k*18+off-18;if(px>=x0+2&&px<=x0+BW-8)x.fillText(dr>0?"›":"‹",px+4,ly+61)}}
+x.fillStyle="#9aa3b5";x.font="10px sans-serif";x.textAlign="left";x.fillText("IN ▶",BX,ly+98);x.textAlign="right";x.fillText("SHIP ▶",BX+LEN,ly+98);}
+trays.forEach(q=>{const ly=LY(q.l),tx=BX+q.x;rr(tx-13,ly+32,26,16,4);x.fillStyle="#cfd6e4";x.fill();if(q.prog>0){x.fillStyle=q.prog>=1?"#2fbf7a":"#5aa9ff";x.fillRect(tx-11,ly+46-12*q.prog,22,12*q.prog)}x.strokeStyle="#0b0d12";x.lineWidth=1.5;rr(tx-13,ly+32,26,16,4);x.stroke();if(q.prog>=1){x.fillStyle="#0b3d24";x.font="bold 12px sans-serif";x.textAlign="center";x.fillText("✔",tx,ly+45)}});
+x.fillStyle="#fff";parts.forEach(p=>{x.globalAlpha=Math.max(0,p.life);x.beginPath();x.arc(p.x,p.y,3+(1-p.life)*4,0,7);x.fill()});x.globalAlpha=1;
+if(fl>0){x.fillStyle="#ff3a3a";x.globalAlpha=fl*.55;x.fillRect(0,0,360,480);x.globalAlpha=1}}
+load(0);$("ov").hidden=false;ov("G0660 Crucible Autoclave",HELP,"Start stage 1",()=>load(0));
+requestAnimationFrame(tick);
+</script></body></html>
